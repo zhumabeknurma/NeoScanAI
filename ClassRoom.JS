@@ -558,13 +558,78 @@
                         <td class="py-2 px-2 font-mono font-semibold ${isFailed ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-zinc-200'}">${isFailed ? '0/3' : `${escapeHtml(s.defense_score ?? 0)}/3`}</td>
                         <td class="py-2 px-2">${statusHtml}</td>
                         <td class="py-2 px-2.5 text-right">
-                            <button type="button" onclick="openSubmissionInEditor(${idx})" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 font-semibold transition">Открыть код</button>
+                            <div class="inline-flex flex-wrap justify-end gap-1">
+                                <button type="button" onclick="openTeacherFeedbackModal(${idx})" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-semibold transition">${s.teacher_feedback ? 'Изменить отзыв' : 'Прокомментировать'}</button>
+                                <button type="button" onclick="openSubmissionInEditor(${idx})" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 font-semibold transition">Открыть код</button>
+                            </div>
                         </td>
                     </tr>
                 `;
             }).join('');
         }
 
+
+        let activeFeedbackSubmissionId = null;
+
+        function openTeacherFeedbackModal(idx) {
+            const submission = classroomState.activeSubmissions[idx];
+            if (!submission) return;
+
+            activeFeedbackSubmissionId = submission.id;
+            document.getElementById('teacher-feedback-student').textContent = `${submission.student_name || 'Ученик'} · ${submission.student_group || 'без группы'}`;
+            document.getElementById('teacher-feedback-input').value = submission.teacher_feedback || '';
+            document.getElementById('teacher-feedback-modal').classList.remove('hidden');
+            document.getElementById('teacher-feedback-input').focus();
+        }
+
+        function closeTeacherFeedbackModal() {
+            document.getElementById('teacher-feedback-modal')?.classList.add('hidden');
+            activeFeedbackSubmissionId = null;
+        }
+
+        async function saveTeacherFeedback() {
+            const submission = classroomState.activeSubmissions.find(item => String(item.id) === String(activeFeedbackSubmissionId));
+            const input = document.getElementById('teacher-feedback-input');
+            const saveBtn = document.getElementById('teacher-feedback-save-btn');
+            const feedback = (input?.value || '').trim();
+
+            if (!submission) return showToast('Работа не найдена. Обновите список и попробуйте снова.', 'warning');
+            if (!sb || !currentUser) return showToast('Войдите в аккаунт преподавателя, чтобы сохранить комментарий.', 'warning');
+            if (feedback.length > 2000) return showToast('Комментарий не должен превышать 2000 символов.', 'warning');
+
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Сохранение…';
+            }
+
+            try {
+                const { data, error } = await sb
+                    .from('submissions')
+                    .update({
+                        teacher_feedback: feedback || null,
+                        teacher_feedback_at: feedback ? new Date().toISOString() : null
+                    })
+                    .eq('id', submission.id)
+                    .select('id')
+                    .maybeSingle();
+
+                if (error) throw error;
+                if (!data) throw new Error('Сохранение запрещено политикой доступа Supabase. Примените SQL-миграцию и проверьте права преподавателя на эту комнату.');
+
+                submission.teacher_feedback = feedback || null;
+                submission.teacher_feedback_at = feedback ? new Date().toISOString() : null;
+                closeTeacherFeedbackModal();
+                await loadRoomSubmissions(classroomState.activeRoomId, classroomState.activeRoomMeta?.title || 'Комната', classroomState.activeRoomMeta?.code || '');
+                showToast(feedback ? 'Комментарий сохранён' : 'Комментарий удалён', 'success');
+            } catch (err) {
+                showToast(`Не удалось сохранить комментарий: ${err.message}`, 'warning');
+            } finally {
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = 'Сохранить комментарий';
+                }
+            }
+        }
         function openSubmissionInEditor(idx) {
             const sub = classroomState.activeSubmissions[idx];
             if (!sub) return;
